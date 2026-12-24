@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -64,6 +65,43 @@ def fetch_obtain_text(name: str) -> str:
         return ""
 
 
+def translate_zh(text: str) -> str:
+    # 用 OpenAI 相容的 Chat Completions API 翻成繁中；沒設定金鑰或失敗就回空字串，通知照發英文
+    key = os.getenv("LLM_API_KEY", "").strip()
+    if not key or not text:
+        return ""
+    base = os.getenv("LLM_BASE_URL", "").strip() or "https://opencode.ai/inference/go/v1"
+    body = {
+        "model": os.getenv("LLM_MODEL", "").strip() or "deepseek-v4.1-flash",
+        "messages": [
+            {
+                "role": "system",
+                "content": "把使用者提供的 Minecraft 披風取得方式翻成台灣繁體中文。專有名詞（活動、產品名）可保留英文。只輸出譯文。",
+            },
+            {"role": "user", "content": text},
+        ],
+    }
+    req = urllib.request.Request(
+        base.rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            **UA,
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "x-opencode-session": "mc-cape-notifier",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data["choices"][0]["message"]["content"].strip()
+    except urllib.error.HTTPError as exc:
+        print(f"翻譯失敗 HTTP {exc.code}：{exc.read().decode('utf-8', 'replace')[:300]}")
+    except Exception as exc:  # ponytail: 翻譯只是加分項，失敗不擋通知
+        print(f"翻譯失敗：{exc}")
+    return ""
+
+
 def extract_capes(content: str) -> list[str]:
     # 擷取 Wiki 導覽模板中的所有披風名稱
     return sorted(set(re.findall(r"\{\{PersonaLink\|([^|}]+)", content)))
@@ -120,8 +158,11 @@ def format_test_message(total: int) -> str:
     )
 
 
-def format_change_message(added: list[str], obtain: dict[str, str] | None = None) -> str:
+def format_change_message(
+    added: list[str], obtain: dict[str, str] | None = None, obtain_zh: dict[str, str] | None = None
+) -> str:
     obtain = obtain or {}
+    obtain_zh = obtain_zh or {}
     if not added:
         return "\n".join(
             ["🚨 披風清單已更新 / Cape list updated", "https://minecraft.wiki/w/Cape"]
@@ -130,7 +171,10 @@ def format_change_message(added: list[str], obtain: dict[str, str] | None = None
     for name in added[:3]:
         lines.append("")
         lines.append(f"■ {name}")
-        if obtain.get(name):
+        if obtain_zh.get(name):
+            lines.append(f"取得方式：{obtain_zh[name]}")
+            lines.append(f"How to get: {obtain[name]}")
+        elif obtain.get(name):
             lines.append(f"取得方式 / How to get：{obtain[name]}")
         lines.append(cape_url(name))
     if len(added) > 3:
@@ -146,10 +190,19 @@ def self_check() -> None:
     assert "Snow Golem Cape" in msg and "Promotion code." in msg
     assert "https://minecraft.wiki/w/Snow_Golem_Cape" in msg
     assert "Cape list updated" in format_change_message([])
+    zh = format_change_message(["Pan Cape"], {"Pan Cape": "Code."}, {"Pan Cape": "兌換碼。"})
+    assert "取得方式：兌換碼。" in zh and "How to get: Code." in zh
     state = fetch_wiki_state()
     assert len(state["hash"]) == 64 and len(state["capes"]) >= 50
     assert len(fetch_obtain_text("Snow Golem Cape")) > 20
     print(f"Self-check OK: {len(state['capes'])} capes, hash={state['hash'][:12]}...")
+
+
+def notify_capes(token: str, added: list[str]) -> None:
+    chat_id = resolve_chat_id(token, os.getenv("TG_CHAT_ID", "").strip())
+    obtain = {name: fetch_obtain_text(name) for name in added[:3]}
+    obtain_zh = {name: translate_zh(text) for name, text in obtain.items()}
+    send_telegram(token, chat_id, format_change_message(added, obtain, obtain_zh))
 
 
 def main() -> None:
@@ -161,6 +214,13 @@ def main() -> None:
     if not token:
         raise RuntimeError("未設定 TG_BOT_TOKEN 環境變數")
 
+    # 示範：把指定披風當成新披風發一則完整通知（含翻譯），用來測試 LLM 與 Telegram
+    demo = os.getenv("DEMO_CAPE", "").strip()
+    if demo:
+        notify_capes(token, [demo])
+        print(f"已發送示範通知：{demo}")
+        return
+
     force_test = "--test" in sys.argv or os.getenv("FORCE_TEST", "").lower() == "true"
     cur = fetch_wiki_state()
     prev = json.loads(STATE_FILE.read_text(encoding="utf-8")) if STATE_FILE.exists() else None
@@ -171,10 +231,8 @@ def main() -> None:
         print(f"已發送測試通知至 chat_id={chat_id}")
 
     if prev and prev.get("hash") != cur["hash"]:
-        chat_id = resolve_chat_id(token, os.getenv("TG_CHAT_ID", "").strip())
         added = [c for c in cur["capes"] if c not in set(prev.get("capes", []))]
-        obtain = {name: fetch_obtain_text(name) for name in added[:3]}
-        send_telegram(token, chat_id, format_change_message(added, obtain))
+        notify_capes(token, added)
         print("偵測到變更，已發送 Telegram 通知。")
 
     if not prev or prev.get("hash") != cur["hash"]:

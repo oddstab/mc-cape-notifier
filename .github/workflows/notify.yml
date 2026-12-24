@@ -13,6 +13,11 @@ on:
         options:
           - "true"
           - "false"
+      demo_cape:
+        description: "示範：填披風名稱（如 Snow Golem Cape），直接發一則含中文翻譯的通知"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -34,6 +39,10 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           FORCE_TEST: ${{ github.event.inputs.send_test }}
+          DEMO_CAPE: ${{ github.event.inputs.demo_cape }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
         run: python main.py
 
       - name: Commit updated state

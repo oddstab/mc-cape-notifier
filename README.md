@@ -22,6 +22,7 @@ Minecraft 出新披風（Cape）時，透過 Telegram Bot 通知你。用 GitHub
 | :--- | :--- |
 | `TG_BOT_TOKEN` | `@BotFather` 核發的 Bot Token（必填） |
 | `TG_CHAT_ID` | 接收通知的 Chat ID（選填；未設定時會從 Bot 最近收到的訊息自動取得） |
+| `LLM_API_KEY` | 選填。設定後用 LLM 把取得方式翻成繁體中文；預設走 OpenCode Go 的 `deepseek-v4.1-flash`。可用 Repository variables `LLM_BASE_URL`、`LLM_MODEL` 換成其他 OpenAI 相容服務 |
 
 用 `gh` 更新：
 
@@ -36,6 +37,7 @@ gh secret list               # 只列名稱與更新時間
 - 網頁：[Actions](https://github.com/oddstab/mc-cape-notifier/actions/workflows/notify.yml) → **Run workflow**，`send_test` 選 `true`，會立刻發一則測試通知。
 - 指令：`gh workflow run notify.yml -f send_test=true`
 - 本機自我檢查（不發通知）：`python main.py --check`
+- 示範翻譯通知：`gh workflow run notify.yml -f send_test=false -f demo_cape="Snow Golem Cape"`，把指定披風當成新披風發一則完整通知
 
 ## 限制
 
