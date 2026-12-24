@@ -1,4 +1,4 @@
-import hashlib
+﻿import hashlib
 import html
 import json
 import os
@@ -30,6 +30,13 @@ def cape_url(name: str) -> str:
     return "https://minecraft.wiki/w/" + urllib.parse.quote(name.replace(" ", "_"))
 
 
+def trim_sentence(text: str, limit: int = 400) -> str:
+    # 截到最後一個完整句子，並去掉 Wiki 參考資料（"標題" by 作者 – 來源）
+    text = re.sub(r'\s*"[^"]*" by .*$', "", text)[:limit]
+    end = text.rfind(".")
+    return text[: end + 1] if end > 0 else text
+
+
 def fetch_obtain_text(name: str) -> str:
     # 取得方式優先用 Wiki 的 Distribution／Obtaining 章節，沒有就退回條目首段
     try:
@@ -48,7 +55,7 @@ def fetch_obtain_text(name: str) -> str:
             text = re.sub(r"^\s*(Distribution|Obtaining)\s*", "", text)
             text = re.sub(r"\s+", " ", text).strip()
             if text:
-                return text[:300]
+                return trim_sentence(text)
         lead = wiki_json(
             {
                 "action": "query",
@@ -59,7 +66,7 @@ def fetch_obtain_text(name: str) -> str:
                 "titles": name,
             }
         )["query"]["pages"][0].get("extract", "")
-        return re.sub(r"\s+", " ", lead).strip()[:300]
+        return trim_sentence(re.sub(r"\s+", " ", lead).strip())
     except Exception as exc:  # ponytail: 單一披風查詢失敗不該讓整則通知消失
         print(f"取得 {name} 的取得方式失敗：{exc}")
         return ""
@@ -144,8 +151,11 @@ def resolve_chat_id(token: str, env_chat_id: str) -> str:
     raise RuntimeError("找不到 Chat ID：請先在 Telegram 對你的機器人傳送任意訊息（例如 /start），或設定 TG_CHAT_ID。")
 
 
-def send_telegram(token: str, chat_id: str, text: str) -> None:
-    res = tg_api(token, "sendMessage", {"chat_id": chat_id, "text": text})
+def send_telegram(token: str, chat_id: str, text: str, parse_mode: str = "") -> None:
+    params = {"chat_id": chat_id, "text": text}
+    if parse_mode:
+        params["parse_mode"] = parse_mode
+    res = tg_api(token, "sendMessage", params)
     if not res.get("ok"):
         raise RuntimeError(f"Telegram 發送失敗: {res}")
 
@@ -161,27 +171,24 @@ def format_test_message(total: int) -> str:
 def format_change_message(
     added: list[str], obtain: dict[str, str] | None = None, obtain_zh: dict[str, str] | None = None
 ) -> str:
+    # Telegram HTML 格式：粗體標題、空行分段，英文原文收進可展開引用區塊
     obtain = obtain or {}
     obtain_zh = obtain_zh or {}
+    esc = html.escape
     if not added:
-        return "\n".join(
-            ["🚨 披風清單已更新 / Cape list updated", "https://minecraft.wiki/w/Cape"]
-        )
-    lines = ["🚨 Minecraft 新披風 / New Minecraft cape"]
+        return '🚨 <b>披風清單已更新</b>\n\n🔗 <a href="https://minecraft.wiki/w/Cape">查看 Wiki</a>'
+    parts = ["🧣 <b>Minecraft 新披風上架！</b>"]
     for name in added[:3]:
-        lines.append("")
-        lines.append(f"■ {name}")
+        block = [f"<b>✨ {esc(name)}</b>"]
         if obtain_zh.get(name):
-            lines.append(f"取得方式：{obtain_zh[name]}")
-            lines.append(f"How to get: {obtain[name]}")
+            block += ["", "📦 <b>取得方式</b>", esc(obtain_zh[name]), "", f"<blockquote expandable>{esc(obtain[name])}</blockquote>"]
         elif obtain.get(name):
-            lines.append(f"取得方式 / How to get：{obtain[name]}")
-        lines.append(cape_url(name))
+            block += ["", "📦 <b>How to get</b>", esc(obtain[name])]
+        block.append(f'🔗 <a href="{esc(cape_url(name))}">Wiki 介紹</a>')
+        parts.append("\n".join(block))
     if len(added) > 3:
-        lines.append("")
-        lines.append(f"另有 {len(added) - 3} 款新披風 / {len(added) - 3} more new capes")
-    return "\n".join(lines)
-
+        parts.append(f"另有 {len(added) - 3} 款新披風")
+    return "\n\n".join(parts)
 
 def self_check() -> None:
     sample = "* {{PersonaLink|Pan Cape|Pan}}\n* {{PersonaLink|Copper Cape|Copper}}"
@@ -189,9 +196,11 @@ def self_check() -> None:
     msg = format_change_message(["Snow Golem Cape"], {"Snow Golem Cape": "Promotion code."})
     assert "Snow Golem Cape" in msg and "Promotion code." in msg
     assert "https://minecraft.wiki/w/Snow_Golem_Cape" in msg
-    assert "Cape list updated" in format_change_message([])
-    zh = format_change_message(["Pan Cape"], {"Pan Cape": "Code."}, {"Pan Cape": "兌換碼。"})
-    assert "取得方式：兌換碼。" in zh and "How to get: Code." in zh
+    assert "披風清單已更新" in format_change_message([])
+    zh = format_change_message(["Pan Cape"], {"Pan Cape": "A & B."}, {"Pan Cape": "兌換碼。"})
+    assert "兌換碼。" in zh and "<blockquote expandable>A &amp; B.</blockquote>" in zh
+    assert trim_sentence("One. Two. \"Ref\" by X – Minecr") == "One. Two."
+    assert trim_sentence('One. "Ref" by X – Minecraft.net, May 1.') == "One."
     state = fetch_wiki_state()
     assert len(state["hash"]) == 64 and len(state["capes"]) >= 50
     assert len(fetch_obtain_text("Snow Golem Cape")) > 20
@@ -202,7 +211,7 @@ def notify_capes(token: str, added: list[str]) -> None:
     chat_id = resolve_chat_id(token, os.getenv("TG_CHAT_ID", "").strip())
     obtain = {name: fetch_obtain_text(name) for name in added[:3]}
     obtain_zh = {name: translate_zh(text) for name, text in obtain.items()}
-    send_telegram(token, chat_id, format_change_message(added, obtain, obtain_zh))
+    send_telegram(token, chat_id, format_change_message(added, obtain, obtain_zh), "HTML")
 
 
 def main() -> None:
