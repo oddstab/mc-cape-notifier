@@ -1,4 +1,4 @@
-name: Minecraft Cape Notifier
+﻿name: Minecraft Cape Notifier
 
 on:
   schedule:
@@ -14,7 +14,7 @@ on:
           - "true"
           - "false"
       demo_cape:
-        description: "示範：填披風名稱（如 Snow Golem Cape），直接發一則含中文翻譯的通知"
+        description: "示範：填披風名稱，多款用逗號分隔（如 Snow Golem Cape, Pounce Cape），直接發一則含中文翻譯的通知"
         required: false
         default: ""
         type: string

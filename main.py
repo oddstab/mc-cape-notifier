@@ -226,7 +226,7 @@ def main() -> None:
     # 示範：把指定披風當成新披風發一則完整通知（含翻譯），用來測試 LLM 與 Telegram
     demo = os.getenv("DEMO_CAPE", "").strip()
     if demo:
-        notify_capes(token, [demo])
+        notify_capes(token, [c.strip() for c in demo.split(",") if c.strip()])
         print(f"已發送示範通知：{demo}")
         return
 
