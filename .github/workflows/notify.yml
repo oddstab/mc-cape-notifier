@@ -1,4 +1,4 @@
-﻿name: Minecraft Cape Notifier
+name: Minecraft Cape Notifier
 
 on:
   schedule:
@@ -15,11 +15,6 @@ on:
           - "false"
       demo_cape:
         description: "示範：填披風名稱，多款用逗號分隔（如 Snow Golem Cape, Pounce Cape），直接發一則含中文翻譯的通知"
-        required: false
-        default: ""
-        type: string
-      demo_layouts:
-        description: "示範用排版，逗號分隔（A,B,C,D,AB），空白＝預設 AB"
         required: false
         default: ""
         type: string
@@ -45,7 +40,6 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           FORCE_TEST: ${{ github.event.inputs.send_test }}
           DEMO_CAPE: ${{ github.event.inputs.demo_cape }}
-          DEMO_LAYOUTS: ${{ github.event.inputs.demo_layouts }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
           LLM_MODEL: ${{ vars.LLM_MODEL }}

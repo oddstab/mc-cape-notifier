@@ -168,59 +168,28 @@ def format_test_message(total: int) -> str:
     )
 
 
-NUMS = ["1️⃣", "2️⃣", "3️⃣"]
-
-
 def format_change_message(
-    added: list[str],
-    obtain: dict[str, str] | None = None,
-    obtain_zh: dict[str, str] | None = None,
-    layout: str = "AB",
+    added: list[str], obtain: dict[str, str] | None = None, obtain_zh: dict[str, str] | None = None
 ) -> list[str]:
-    # 回傳要發送的訊息清單（Telegram HTML）。layout 是試排版用：A 合併同取得方式、B 分隔線編號、
-    # AB 兩者合併、C 一款一則、D 只留中文
+    # 一款披風一則訊息（Telegram HTML），每則各自帶 Wiki 預覽圖；英文原文收進可展開引用區塊
     obtain = obtain or {}
     obtain_zh = obtain_zh or {}
     esc = html.escape
     if not added:
         return ['🚨 <b>披風清單已更新</b>\n\n🔗 <a href="https://minecraft.wiki/w/Cape">查看 Wiki</a>']
     shown = added[:3]
-    more = f"\n\n另有 {len(added) - 3} 款新披風" if len(added) > 3 else ""
-    head = f"🧣 <b>Minecraft 新披風上架！</b>（{len(added)} 款）" if len(added) > 1 else "🧣 <b>Minecraft 新披風上架！</b>"
-
-    def title(name: str, prefix: str = "✨") -> str:
-        return f'{prefix} <b><a href="{esc(cape_url(name))}">{esc(name)}</a></b>'
-
-    def desc(name: str, english: bool = True) -> str:
+    msgs = []
+    for i, name in enumerate(shown, 1):
+        count = f"（{i}/{len(added)}）" if len(added) > 1 else ""
+        parts = [f"🧣 <b>Minecraft 新披風上架！</b>{count}", f'✨ <b><a href="{esc(cape_url(name))}">{esc(name)}</a></b>']
         if obtain_zh.get(name):
-            text = f"📦 <b>取得方式</b>\n{esc(obtain_zh[name])}"
-            return text + (f"\n<blockquote expandable>{esc(obtain[name])}</blockquote>" if english else "")
-        if obtain.get(name):
-            return f"📦 <b>How to get</b>\n{esc(obtain[name])}"
-        return ""
-
-    # 取得方式（英文原文）相同的披風分成同一組
-    groups: dict[str, list[str]] = {}
-    for name in shown:
-        groups.setdefault(obtain.get(name) or name, []).append(name)
-
-    if layout == "C":
-        return [f"{head}\n\n{title(n)}\n\n{desc(n)}" for n in shown] + ([more.strip()] if more else [])
-    if layout == "D":
-        return [head + "".join(f"\n\n{title(n)}\n{desc(n, english=False)}" for n in shown) + more]
-    if layout == "A":
-        blocks = ["\n".join(title(n) for n in names) + "\n\n" + desc(names[0]) for names in groups.values()]
-        return [head + "\n\n" + "\n\n".join(blocks) + more]
-    sep = "━━━━━━━━━━"
-    if layout == "B":
-        body = "".join(f"\n{sep}\n{title(n, NUMS[i])}\n{desc(n)}" for i, n in enumerate(shown))
-        return [head + "\n" + body + more]
-    # AB：同取得方式合併，組與組之間用分隔線，披風連續編號
-    body, i = "", 0
-    for names in groups.values():
-        body += f"\n{sep}\n" + "\n".join(title(n, NUMS[i + k]) for k, n in enumerate(names)) + "\n\n" + desc(names[0])
-        i += len(names)
-    return [head + "\n" + body + more]
+            parts += [f"📦 <b>取得方式</b>\n{esc(obtain_zh[name])}", f"<blockquote expandable>{esc(obtain[name])}</blockquote>"]
+        elif obtain.get(name):
+            parts.append(f"📦 <b>How to get</b>\n{esc(obtain[name])}")
+        msgs.append("\n\n".join(parts))
+    if len(added) > 3:
+        msgs.append(f"另有 {len(added) - 3} 款新披風：\n" + "\n".join(esc(n) for n in added[3:]))
+    return msgs
 
 def self_check() -> None:
     sample = "* {{PersonaLink|Pan Cape|Pan}}\n* {{PersonaLink|Copper Cape|Copper}}"
@@ -231,13 +200,9 @@ def self_check() -> None:
     assert "披風清單已更新" in format_change_message([])[0]
     zh = format_change_message(["Pan Cape"], {"Pan Cape": "A & B."}, {"Pan Cape": "兌換碼。"})[0]
     assert "兌換碼。" in zh and "<blockquote expandable>A &amp; B.</blockquote>" in zh
-    three = ["X Cape", "Y Cape", "Z Cape"]
-    same = {n: "Event." for n in three[:2]} | {"Z Cape": "Code."}
-    for lay in ("A", "AB"):
-        assert format_change_message(three, same, layout=lay)[0].count("Event.") == 1
-    assert format_change_message(three, same, layout="B")[0].count("Event.") == 2
-    assert len(format_change_message(three, same, layout="C")) == 3
-    assert "blockquote" not in format_change_message(three, same, {"X Cape": "活動。"}, "D")[0]
+    assert "兌換碼。\n\n<blockquote" in zh  # 中文與英文之間要空一行
+    many = format_change_message([f"{c} Cape" for c in "VWXYZ"])
+    assert len(many) == 4 and "（2/5）" in many[1] and "Z Cape" in many[3]
     assert trim_sentence("One. Two. \"Ref\" by X – Minecr") == "One. Two."
     assert trim_sentence('One. "Ref" by X – Minecraft.net, May 1.') == "One."
     state = fetch_wiki_state()
@@ -246,7 +211,7 @@ def self_check() -> None:
     print(f"Self-check OK: {len(state['capes'])} capes, hash={state['hash'][:12]}...")
 
 
-def notify_capes(token: str, added: list[str], layouts: list[str] | None = None) -> None:
+def notify_capes(token: str, added: list[str]) -> None:
     chat_id = resolve_chat_id(token, os.getenv("TG_CHAT_ID", "").strip())
     obtain = {name: fetch_obtain_text(name) for name in added[:3]}
     zh_cache: dict[str, str] = {}  # 相同原文只翻一次
@@ -254,11 +219,8 @@ def notify_capes(token: str, added: list[str], layouts: list[str] | None = None)
         if text not in zh_cache:
             zh_cache[text] = translate_zh(text)
     obtain_zh = {n: zh_cache[t] for n, t in obtain.items()}
-    for layout in layouts or ["AB"]:
-        if layouts:
-            send_telegram(token, chat_id, f"👇 排版 {layout}")
-        for msg in format_change_message(added, obtain, obtain_zh, layout):
-            send_telegram(token, chat_id, msg, "HTML")
+    for msg in format_change_message(added, obtain, obtain_zh):
+        send_telegram(token, chat_id, msg, "HTML")
 
 
 def main() -> None:
@@ -273,8 +235,7 @@ def main() -> None:
     # 示範：把指定披風當成新披風發一則完整通知（含翻譯），用來測試 LLM 與 Telegram
     demo = os.getenv("DEMO_CAPE", "").strip()
     if demo:
-        layouts = [x.strip().upper() for x in os.getenv("DEMO_LAYOUTS", "").split(",") if x.strip()]
-        notify_capes(token, [c.strip() for c in demo.split(",") if c.strip()], layouts or None)
+        notify_capes(token, [c.strip() for c in demo.split(",") if c.strip()])
         print(f"已發送示範通知：{demo}")
         return
 
