@@ -101,7 +101,7 @@ def parse_llm_response(fmt: str, data: dict) -> str:
     return data["choices"][0]["message"]["content"].strip()
 
 
-def translate(text: str) -> str:
+def translate(text: str, prompt: str = "") -> str:
     # 把取得方式翻成 LLM_TARGET_LANG（預設台灣繁體中文）；沒設定金鑰或失敗就回空字串，通知照發英文
     key = os.getenv("LLM_API_KEY", "").strip()
     if not key or not text:
@@ -111,7 +111,7 @@ def translate(text: str) -> str:
         print(f"不支援的 LLM_API_FORMAT：{fmt}（可用 openai / anthropic / google）")
         return ""
     lang = os.getenv("LLM_TARGET_LANG", "").strip() or "台灣繁體中文"
-    prompt = f"把使用者提供的 Minecraft 披風取得方式翻成{lang}。專有名詞（活動、產品名）可保留英文。只輸出譯文。"
+    prompt = (prompt or "把使用者提供的 Minecraft 披風取得方式翻成{lang}。專有名詞（活動、產品名）可保留英文。只輸出譯文。").format(lang=lang)
     url, auth, body = build_llm_request(
         fmt,
         os.getenv("LLM_BASE_URL", "").strip() or LLM_DEFAULT_BASE[fmt],
@@ -130,6 +130,29 @@ def translate(text: str) -> str:
     except Exception as exc:  # ponytail: 翻譯只是加分項，失敗不擋通知
         print(f"翻譯失敗：{exc}")
     return ""
+
+
+# 訊息固定文字；預設繁中，其他語言整組丟給 LLM 翻一次，失敗退回英文。{n} 是數量佔位符
+UI_ZH = {"title": "Minecraft 新披風上架！", "label": "取得方式", "more": "另有 {n} 款新披風", "updated": "披風清單已更新", "wiki": "查看 Wiki"}
+UI_EN = {"title": "New Minecraft cape!", "label": "How to get", "more": "{n} more new capes", "updated": "Cape list updated", "wiki": "View on Wiki"}
+
+
+def ui_strings() -> dict[str, str]:
+    if os.getenv("LLM_TARGET_LANG", "").strip() in ("", "台灣繁體中文"):
+        return UI_ZH
+    raw = translate(
+        json.dumps(UI_EN, ensure_ascii=False),
+        "把這個 JSON 的值翻成{lang}，鍵名和 {{n}} 佔位符保持不變。只輸出 JSON，不要加 Markdown。",
+    )
+    try:
+        ui = json.loads(re.sub(r"^```\w*|```$", "", raw.strip()).strip())
+        if set(ui) == set(UI_EN) and "{n}" in ui["more"]:
+            return ui
+    except ValueError:
+        pass
+    print(f"介面文字翻譯失敗，改用英文：{raw[:200]}")
+    return UI_EN
+
 
 def extract_capes(content: str) -> list[str]:
     # 擷取 Wiki 導覽模板中的所有披風名稱
@@ -194,26 +217,26 @@ def format_change_message(
     added: list[str],
     obtain: dict[str, str] | None = None,
     obtain_zh: dict[str, str] | None = None,
-    label: str = "取得方式",
+    ui: dict[str, str] = UI_ZH,
 ) -> list[str]:
     # 一款披風一則訊息（Telegram HTML），每則各自帶 Wiki 預覽圖；英文原文收進可展開引用區塊
     obtain = obtain or {}
     obtain_zh = obtain_zh or {}
     esc = html.escape
     if not added:
-        return ['🚨 <b>披風清單已更新</b>\n\n🔗 <a href="https://minecraft.wiki/w/Cape">查看 Wiki</a>']
+        return [f'🚨 <b>{esc(ui["updated"])}</b>\n\n🔗 <a href="https://minecraft.wiki/w/Cape">{esc(ui["wiki"])}</a>']
     shown = added[:3]
     msgs = []
     for i, name in enumerate(shown, 1):
         count = f"（{i}/{len(added)}）" if len(added) > 1 else ""
-        parts = [f"🧣 <b>Minecraft 新披風上架！</b>{count}", f'✨ <b><a href="{esc(cape_url(name))}">{esc(name)}</a></b>']
+        parts = [f"🧣 <b>{esc(ui['title'])}</b>{count}", f'✨ <b><a href="{esc(cape_url(name))}">{esc(name)}</a></b>']
         if obtain_zh.get(name):
-            parts += [f"📦 <b>{esc(label)}</b>\n{esc(obtain_zh[name])}", f"<blockquote expandable>{esc(obtain[name])}</blockquote>"]
+            parts += [f"📦 <b>{esc(ui['label'])}</b>\n{esc(obtain_zh[name])}", f"<blockquote expandable>{esc(obtain[name])}</blockquote>"]
         elif obtain.get(name):
-            parts.append(f"📦 <b>How to get</b>\n{esc(obtain[name])}")
+            parts.append(f"📦 <b>{esc(ui['label'])}</b>\n{esc(obtain[name])}")
         msgs.append("\n\n".join(parts))
     if len(added) > 3:
-        msgs.append(f"另有 {len(added) - 3} 款新披風：\n" + "\n".join(esc(n) for n in added[3:]))
+        msgs.append(esc(ui["more"].replace("{n}", str(len(added) - 3))) + "\n" + "\n".join(esc(n) for n in added[3:]))
     return msgs
 
 def self_check() -> None:
@@ -226,7 +249,7 @@ def self_check() -> None:
     zh = format_change_message(["Pan Cape"], {"Pan Cape": "A & B."}, {"Pan Cape": "兌換碼。"})[0]
     assert "兌換碼。" in zh and "<blockquote expandable>A &amp; B.</blockquote>" in zh
     assert "兌換碼。\n\n<blockquote" in zh  # 中文與英文之間要空一行
-    assert "<b>入手方法</b>" in format_change_message(["Pan Cape"], {"Pan Cape": "A."}, {"Pan Cape": "コード。"}, "入手方法")[0]
+    assert "<b>入手方法</b>" in format_change_message(["Pan Cape"], {"Pan Cape": "A."}, {"Pan Cape": "コード。"}, UI_EN | {"label": "入手方法"})[0]
     assert parse_llm_response("openai", {"choices": [{"message": {"content": " 甲 "}}]}) == "甲"
     assert parse_llm_response("anthropic", {"content": [{"type": "text", "text": "乙"}]}) == "乙"
     assert parse_llm_response("google", {"candidates": [{"content": {"parts": [{"text": "丙"}]}}]}) == "丙"
@@ -234,6 +257,7 @@ def self_check() -> None:
     assert url == "https://x/v1beta/models/m:generateContent" and auth == {"x-goog-api-key": "k"}
     many = format_change_message([f"{c} Cape" for c in "VWXYZ"])
     assert len(many) == 4 and "（2/5）" in many[1] and "Z Cape" in many[3]
+    assert "2 more new capes" in format_change_message([f"{c} Cape" for c in "VWXYZ"], ui=UI_EN)[3]
     assert trim_sentence("One. Two. \"Ref\" by X – Minecr") == "One. Two."
     assert trim_sentence('One. "Ref" by X – Minecraft.net, May 1.') == "One."
     state = fetch_wiki_state()
@@ -250,11 +274,9 @@ def notify_capes(token: str, added: list[str]) -> None:
         if text not in zh_cache:
             zh_cache[text] = translate(text)
     obtain_zh = {n: zh_cache[t] for n, t in obtain.items()}
-    # 標題跟著目標語言：預設繁中直接用「取得方式」，其他語言多翻一次，失敗退回英文
-    label = "取得方式"
-    if os.getenv("LLM_TARGET_LANG", "").strip() not in ("", "台灣繁體中文") and any(obtain_zh.values()):
-        label = translate("How to get") or "How to get"
-    for msg in format_change_message(added, obtain, obtain_zh, label):
+    # 內文沒翻成功就整則用英文，避免中英混雜
+    ui = ui_strings() if any(obtain_zh.values()) else UI_EN
+    for msg in format_change_message(added, obtain, obtain_zh, ui):
         send_telegram(token, chat_id, msg, "HTML")
 
 
