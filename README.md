@@ -22,7 +22,18 @@ Minecraft 出新披風（Cape）時，透過 Telegram Bot 通知你。用 GitHub
 | :--- | :--- |
 | `TG_BOT_TOKEN` | `@BotFather` 核發的 Bot Token（必填） |
 | `TG_CHAT_ID` | 接收通知的 Chat ID（選填；未設定時會從 Bot 最近收到的訊息自動取得） |
-| `LLM_API_KEY` | 選填。設定後用 LLM 把取得方式翻成繁體中文；預設走 OpenCode Go 的 `deepseek-v4.1-flash`。可用 Repository variables `LLM_BASE_URL`、`LLM_MODEL` 換成其他 OpenAI 相容服務 |
+| `LLM_API_KEY` | 選填。設定後用 LLM 翻譯取得方式（預設翻成台灣繁體中文），預設走 OpenCode Go 的 `deepseek-v4.1-flash` |
+
+### 翻譯設定（Repository variables，皆選填）
+
+在 [Settings → Secrets and variables → Actions → Variables](https://github.com/oddstab/mc-cape-notifier/settings/variables/actions) 設定，或用 `gh variable set 名稱 --body 值`。
+
+| Variable 名稱 | 預設值 | 說明 |
+| :--- | :--- | :--- |
+| `LLM_TARGET_LANG` | `台灣繁體中文` | 翻譯目標語言，直接寫語言名稱，例如 `简体中文`、`日本語`、`English` |
+| `LLM_API_FORMAT` | `openai` | API 格式：`openai`（Chat Completions）、`anthropic`（Messages）、`google`（Gemini generateContent） |
+| `LLM_BASE_URL` | 依格式自動選 OpenCode Go 網址 | 換成其他服務時設定，例如 `https://api.anthropic.com/v1`、`https://generativelanguage.googleapis.com/v1beta` |
+| `LLM_MODEL` | `deepseek-v4.1-flash` | 模型 ID，例如 `claude-haiku-4-5`、`gemini-2.5-flash` |
 
 用 `gh` 更新：
 

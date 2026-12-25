@@ -43,6 +43,8 @@ jobs:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
           LLM_MODEL: ${{ vars.LLM_MODEL }}
+          LLM_API_FORMAT: ${{ vars.LLM_API_FORMAT }}
+          LLM_TARGET_LANG: ${{ vars.LLM_TARGET_LANG }}
         run: python main.py
 
       - name: Commit updated state

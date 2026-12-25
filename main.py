@@ -72,42 +72,64 @@ def fetch_obtain_text(name: str) -> str:
         return ""
 
 
-def translate_zh(text: str) -> str:
-    # 用 OpenAI 相容的 Chat Completions API 翻成繁中；沒設定金鑰或失敗就回空字串，通知照發英文
+# 各 API 格式的預設 Base URL（預設走 OpenCode Go，它三種格式都支援）
+LLM_DEFAULT_BASE = {
+    "openai": "https://opencode.ai/inference/go/v1",
+    "anthropic": "https://opencode.ai/inference/go/anthropic/v1",
+    "google": "https://opencode.ai/inference/go/google/v1beta",
+}
+
+
+def build_llm_request(fmt: str, base: str, model: str, key: str, prompt: str, text: str) -> tuple[str, dict, dict]:
+    # 回傳 (url, headers, body)；三種格式只差在路徑、驗證標頭與 JSON 結構
+    base = base.rstrip("/")
+    if fmt == "anthropic":
+        body = {"model": model, "max_tokens": 1024, "system": prompt, "messages": [{"role": "user", "content": text}]}
+        return f"{base}/messages", {"x-api-key": key, "anthropic-version": "2023-06-01"}, body
+    if fmt == "google":
+        body = {"systemInstruction": {"parts": [{"text": prompt}]}, "contents": [{"role": "user", "parts": [{"text": text}]}]}
+        return f"{base}/models/{model}:generateContent", {"x-goog-api-key": key}, body
+    body = {"model": model, "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}]}
+    return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, body
+
+
+def parse_llm_response(fmt: str, data: dict) -> str:
+    if fmt == "anthropic":
+        return "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text").strip()
+    if fmt == "google":
+        return "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"]).strip()
+    return data["choices"][0]["message"]["content"].strip()
+
+
+def translate(text: str) -> str:
+    # 把取得方式翻成 LLM_TARGET_LANG（預設台灣繁體中文）；沒設定金鑰或失敗就回空字串，通知照發英文
     key = os.getenv("LLM_API_KEY", "").strip()
     if not key or not text:
         return ""
-    base = os.getenv("LLM_BASE_URL", "").strip() or "https://opencode.ai/inference/go/v1"
-    body = {
-        "model": os.getenv("LLM_MODEL", "").strip() or "deepseek-v4.1-flash",
-        "messages": [
-            {
-                "role": "system",
-                "content": "把使用者提供的 Minecraft 披風取得方式翻成台灣繁體中文。專有名詞（活動、產品名）可保留英文。只輸出譯文。",
-            },
-            {"role": "user", "content": text},
-        ],
-    }
-    req = urllib.request.Request(
-        base.rstrip("/") + "/chat/completions",
-        data=json.dumps(body).encode("utf-8"),
-        headers={
-            **UA,
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "x-opencode-session": "mc-cape-notifier",
-        },
+    fmt = os.getenv("LLM_API_FORMAT", "").strip().lower() or "openai"
+    if fmt not in LLM_DEFAULT_BASE:
+        print(f"不支援的 LLM_API_FORMAT：{fmt}（可用 openai / anthropic / google）")
+        return ""
+    lang = os.getenv("LLM_TARGET_LANG", "").strip() or "台灣繁體中文"
+    prompt = f"把使用者提供的 Minecraft 披風取得方式翻成{lang}。專有名詞（活動、產品名）可保留英文。只輸出譯文。"
+    url, auth, body = build_llm_request(
+        fmt,
+        os.getenv("LLM_BASE_URL", "").strip() or LLM_DEFAULT_BASE[fmt],
+        os.getenv("LLM_MODEL", "").strip() or "deepseek-v4.1-flash",
+        key,
+        prompt,
+        text,
     )
+    headers = {**UA, **auth, "Content-Type": "application/json", "x-opencode-session": "mc-cape-notifier"}
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"].strip()
+            return parse_llm_response(fmt, json.loads(resp.read().decode("utf-8")))
     except urllib.error.HTTPError as exc:
         print(f"翻譯失敗 HTTP {exc.code}：{exc.read().decode('utf-8', 'replace')[:300]}")
     except Exception as exc:  # ponytail: 翻譯只是加分項，失敗不擋通知
         print(f"翻譯失敗：{exc}")
     return ""
-
 
 def extract_capes(content: str) -> list[str]:
     # 擷取 Wiki 導覽模板中的所有披風名稱
@@ -201,6 +223,11 @@ def self_check() -> None:
     zh = format_change_message(["Pan Cape"], {"Pan Cape": "A & B."}, {"Pan Cape": "兌換碼。"})[0]
     assert "兌換碼。" in zh and "<blockquote expandable>A &amp; B.</blockquote>" in zh
     assert "兌換碼。\n\n<blockquote" in zh  # 中文與英文之間要空一行
+    assert parse_llm_response("openai", {"choices": [{"message": {"content": " 甲 "}}]}) == "甲"
+    assert parse_llm_response("anthropic", {"content": [{"type": "text", "text": "乙"}]}) == "乙"
+    assert parse_llm_response("google", {"candidates": [{"content": {"parts": [{"text": "丙"}]}}]}) == "丙"
+    url, auth, _ = build_llm_request("google", "https://x/v1beta/", "m", "k", "p", "t")
+    assert url == "https://x/v1beta/models/m:generateContent" and auth == {"x-goog-api-key": "k"}
     many = format_change_message([f"{c} Cape" for c in "VWXYZ"])
     assert len(many) == 4 and "（2/5）" in many[1] and "Z Cape" in many[3]
     assert trim_sentence("One. Two. \"Ref\" by X – Minecr") == "One. Two."
@@ -217,7 +244,7 @@ def notify_capes(token: str, added: list[str]) -> None:
     zh_cache: dict[str, str] = {}  # 相同原文只翻一次
     for text in obtain.values():
         if text not in zh_cache:
-            zh_cache[text] = translate_zh(text)
+            zh_cache[text] = translate(text)
     obtain_zh = {n: zh_cache[t] for n, t in obtain.items()}
     for msg in format_change_message(added, obtain, obtain_zh):
         send_telegram(token, chat_id, msg, "HTML")
