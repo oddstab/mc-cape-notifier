@@ -40,7 +40,7 @@ gh secret list               # shows names and update times only
 ## Limitations
 
 - The data comes from the community-maintained Minecraft Wiki, so notifications arrive as fast as wiki editors update the page and may lag behind official announcements.
-- GitHub disables scheduled workflows on public repositories after 60 days without commits and emails you about it. Open the Actions tab and press **Enable workflow** to resume.
+- GitHub disables scheduled workflows on public repositories after 60 days without commits. The workflow pushes an empty `chore: keepalive` commit once 50 days pass without one. If it still gets disabled, open the Actions tab and press **Enable workflow**.
 
 ## License
 

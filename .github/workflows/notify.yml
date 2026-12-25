@@ -55,4 +55,8 @@ jobs:
             git add state.json
             git commit -m "chore: update cape state"
             git push
+          elif [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt $(( 50 * 86400 )) ]; then
+            # 公開儲存庫 60 天沒動靜會被停用排程；超過 50 天沒 commit 就補一個空 commit
+            git commit --allow-empty -m "chore: keepalive"
+            git push
           fi
