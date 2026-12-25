@@ -191,7 +191,10 @@ def format_test_message(total: int) -> str:
 
 
 def format_change_message(
-    added: list[str], obtain: dict[str, str] | None = None, obtain_zh: dict[str, str] | None = None
+    added: list[str],
+    obtain: dict[str, str] | None = None,
+    obtain_zh: dict[str, str] | None = None,
+    label: str = "取得方式",
 ) -> list[str]:
     # 一款披風一則訊息（Telegram HTML），每則各自帶 Wiki 預覽圖；英文原文收進可展開引用區塊
     obtain = obtain or {}
@@ -205,7 +208,7 @@ def format_change_message(
         count = f"（{i}/{len(added)}）" if len(added) > 1 else ""
         parts = [f"🧣 <b>Minecraft 新披風上架！</b>{count}", f'✨ <b><a href="{esc(cape_url(name))}">{esc(name)}</a></b>']
         if obtain_zh.get(name):
-            parts += [f"📦 <b>取得方式</b>\n{esc(obtain_zh[name])}", f"<blockquote expandable>{esc(obtain[name])}</blockquote>"]
+            parts += [f"📦 <b>{esc(label)}</b>\n{esc(obtain_zh[name])}", f"<blockquote expandable>{esc(obtain[name])}</blockquote>"]
         elif obtain.get(name):
             parts.append(f"📦 <b>How to get</b>\n{esc(obtain[name])}")
         msgs.append("\n\n".join(parts))
@@ -223,6 +226,7 @@ def self_check() -> None:
     zh = format_change_message(["Pan Cape"], {"Pan Cape": "A & B."}, {"Pan Cape": "兌換碼。"})[0]
     assert "兌換碼。" in zh and "<blockquote expandable>A &amp; B.</blockquote>" in zh
     assert "兌換碼。\n\n<blockquote" in zh  # 中文與英文之間要空一行
+    assert "<b>入手方法</b>" in format_change_message(["Pan Cape"], {"Pan Cape": "A."}, {"Pan Cape": "コード。"}, "入手方法")[0]
     assert parse_llm_response("openai", {"choices": [{"message": {"content": " 甲 "}}]}) == "甲"
     assert parse_llm_response("anthropic", {"content": [{"type": "text", "text": "乙"}]}) == "乙"
     assert parse_llm_response("google", {"candidates": [{"content": {"parts": [{"text": "丙"}]}}]}) == "丙"
@@ -246,7 +250,11 @@ def notify_capes(token: str, added: list[str]) -> None:
         if text not in zh_cache:
             zh_cache[text] = translate(text)
     obtain_zh = {n: zh_cache[t] for n, t in obtain.items()}
-    for msg in format_change_message(added, obtain, obtain_zh):
+    # 標題跟著目標語言：預設繁中直接用「取得方式」，其他語言多翻一次，失敗退回英文
+    label = "取得方式"
+    if os.getenv("LLM_TARGET_LANG", "").strip() not in ("", "台灣繁體中文") and any(obtain_zh.values()):
+        label = translate("How to get") or "How to get"
+    for msg in format_change_message(added, obtain, obtain_zh, label):
         send_telegram(token, chat_id, msg, "HTML")
 
 
